@@ -32,6 +32,10 @@ Abra `index.html` em um navegador moderno com WebGL habilitado. O Three.js r128 
 - JavaScript
 - Three.js r128 (incluído localmente)
 
+## Visual
+
+A lataria metálica, as rodas detalhadas, os faróis e o emblema XVN dão identidade ao carro do jogador. A cidade, a vegetação e as marcações da pista usam instâncias para reduzir chamadas de desenho e manter a corrida mais fluida.
+
 ## Observações
 
 O recorde, as moedas e alguns itens comprados ficam salvos no armazenamento local (`localStorage`) do navegador e, portanto, são específicos de cada navegador/dispositivo.

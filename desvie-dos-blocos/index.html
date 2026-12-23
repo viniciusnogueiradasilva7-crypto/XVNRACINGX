@@ -50,8 +50,12 @@ const tela = $('tela'), fim = $('fim'), titulo = fim.querySelector('h2');
 function avisar() { titulo.textContent = 'Este aparelho não abriu o 3D'; fim.hidden = false; $('novo').hidden = $('propina').hidden = true; }
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas: tela, antialias: true }); } catch (e) { avisar(); throw e; }
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 // CENA, CÂMERA E LUZES
 const cena = new THREE.Scene();
@@ -62,10 +66,13 @@ c2.fillStyle = grad; c2.fillRect(0, 0, 4, 256);
 cena.background = new THREE.CanvasTexture(ceu);
 cena.fog = new THREE.Fog('#e7a283', 45, 160);
 const camera = new THREE.PerspectiveCamera(60, .75, .1, 300);
-cena.add(new THREE.HemisphereLight('#c9c4ff', '#5a3d30', .75));
-const sol = new THREE.DirectionalLight('#ffd2a0', .9);
+cena.add(new THREE.HemisphereLight('#c9dcff', '#514139', .9));
+const preenchimento = new THREE.DirectionalLight('#9dc8ff', .35);
+preenchimento.position.set(12, 8, 8); cena.add(preenchimento);
+const sol = new THREE.DirectionalLight('#ffd2a0', 1.25);
 sol.position.set(-12, 18, -6); sol.castShadow = true;
 sol.shadow.mapSize.set(1024, 1024);
+sol.shadow.radius = 3;
 Object.assign(sol.shadow.camera, { left: -20, right: 20, top: 30, bottom: -30 });
 cena.add(sol);
 
@@ -74,7 +81,7 @@ const mats = {};
 const mat = (cor, brilho = 20) => mats[cor + brilho] || (mats[cor + brilho] = new THREE.MeshPhongMaterial({ color: cor, shininess: brilho }));
 function peca(geo, cor, x, y, z, pai = cena, brilho) {
   const m = new THREE.Mesh(geo, mat(cor, brilho));
-  m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; pai.add(m); return m;
+  m.position.set(x, y, z); pai.add(m); return m;
 }
 const bloco = (l, a, c, cor, x, y, z, pai, b) => peca(new THREE.BoxGeometry(l, a, c), cor, x, y, z, pai, b);
 const cil = (r1, r2, h, cor, x, y, z, pai, n = 20) => peca(new THREE.CylinderGeometry(r1, r2, h, n), cor, x, y, z, pai, 60);
@@ -125,29 +132,80 @@ for (const s of [-1, 1]) bloco(.1, .28, .15, '#c9ccd3', s*.7, 1.24, 1.85, jogado
 bloco(1.9, .08, .4, '#e6e8ee', 0, 1.4, 1.9, jogador.userData.corpo, 90);
 
 // CENÁRIO
-bloco(13, .1, 300, '#34323b', 0, -.06, -100, cena, 40).castShadow = false;
+const pista = bloco(13, .1, 300, '#ffffff', 0, -.06, -100, cena, 12);
+const asfaltoCanvas = document.createElement('canvas'); asfaltoCanvas.width = 256; asfaltoCanvas.height = 512;
+const asfaltoCtx = asfaltoCanvas.getContext('2d');
+asfaltoCtx.fillStyle = '#34383d'; asfaltoCtx.fillRect(0, 0, 256, 512);
+for (let i = 0; i < 5000; i++) {
+  const tom = 55 + Math.random()*60, alpha = .08 + Math.random()*.16;
+  asfaltoCtx.fillStyle = `rgba(${tom},${tom},${tom+2},${alpha})`;
+  const tamanho = .5 + Math.random()*1.5;
+  asfaltoCtx.fillRect(Math.random()*256, Math.random()*512, tamanho, tamanho);
+}
+for (let i = 0; i < 8; i++) {
+  asfaltoCtx.strokeStyle = `rgba(15,18,22,${.08 + Math.random()*.08})`;
+  asfaltoCtx.lineWidth = 2 + Math.random()*3;
+  asfaltoCtx.beginPath(); asfaltoCtx.moveTo(Math.random()*256, Math.random()*512);
+  asfaltoCtx.lineTo(Math.random()*256, Math.random()*512); asfaltoCtx.stroke();
+}
+const asfaltoTextura = new THREE.CanvasTexture(asfaltoCanvas);
+asfaltoTextura.wrapS = asfaltoTextura.wrapT = THREE.RepeatWrapping;
+asfaltoTextura.repeat.set(2, 18); asfaltoTextura.encoding = THREE.sRGBEncoding;
+asfaltoTextura.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+pista.material = new THREE.MeshPhongMaterial({ map: asfaltoTextura, color: '#c4c7cc', shininess: 12 });
+pista.receiveShadow = true;
 for (const s of [-1, 1]) {
   bloco(5, .3, 300, '#a8978a', s*9, -.02, -100);
   bloco(80, .1, 300, '#8a6a58', s*50, -.1, -100);
   bloco(.12, .02, 300, '#f2b31f', s*.12 - 2, .01, -100);
 }
-const moveis = [];                 // tudo que passa e volta lá para o fundo
-const movel = (obj, z) => { obj.position.z = z; cena.add(obj); moveis.push(obj); return obj; };
-for (let i = 0; i < 30; i++) {
-  const faixa = new THREE.Group(); bloco(.14, .02, 3, '#eeeeee', 2, .01, 0, faixa); movel(faixa, 10 - i*6);
-}
+const marcaçõesZ = Array.from({ length: 30 }, (_, i) => 10 - i*6);
+const marcações = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat('#eeeeee'), marcaçõesZ.length);
+const temporario = new THREE.Object3D();
+marcaçõesZ.forEach((z, i) => {
+  temporario.position.set(2, .01, z); temporario.scale.set(.14, .02, 3); temporario.updateMatrix();
+  marcações.setMatrixAt(i, temporario.matrix);
+});
+marcações.instanceMatrix.needsUpdate = true; cena.add(marcações);
+
+const predios = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
+  new THREE.MeshPhongMaterial({ color: '#ffffff', shininess: 28 }), 24);
+const janelas = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
+  new THREE.MeshPhongMaterial({ color: '#ffffff', shininess: 100 }), 24*24);
+const troncos = new THREE.InstancedMesh(new THREE.CylinderGeometry(.14, .24, 5, 8), mat('#5a3d2a'), 24);
+const copas = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), mat('#3c7448', 12), 72);
+let indicePredio = 0, indiceJanela = 0, indiceArvore = 0, indiceCopa = 0;
+const prediosZ = [], janelasDoPredio = [], janelasOffsetZ = [], troncosDoPredio = [], copasDoPredio = [], copasOffsetZ = [];
+const coresPredio = ['#c9a98c','#a98f9d','#d6c3a1','#8f9bb3'];
+const corInstancia = cor => temporarioColor.set(cor);
+const temporarioColor = new THREE.Color();
 for (let i = 0; i < 12; i++) for (const s of [-1, 1]) {
-  const q = new THREE.Group(), alt = 7 + (i*7 + s + 9) % 11;
-  bloco(6, alt, 9, ['#c9a98c','#a98f9d','#d6c3a1','#8f9bb3'][(i + s + 4) % 4], s*15, alt/2, 0, q);
-  for (let y = 1.8; y < alt - 1; y += 2) for (const dz of [-2.5, 0, 2.5])
-    bloco(.1, 1, 1.4, (y + dz + i) % 3 ? '#35405c' : '#ffd98a', s*11.97, y, dz, q, 120);
-  cil(.14, .24, 5, '#5a3d2a', s*8, 2.5, 4, q, 8);
-  for (let k = 0; k < 7; k++) {
-    const folha = new THREE.Group(); folha.position.set(s*8, 5, 4); folha.rotation.y = k * .9;
-    bloco(2.2, .06, .45, '#24603c', 1, -.2, 0, folha).rotation.z = -.35; q.add(folha);
+  const alt = 7 + (i*7 + s + 9) % 11, z = 10 - i*14;
+  const predio = indicePredio; prediosZ[predio] = z;
+  temporario.position.set(s*15, alt/2, z); temporario.scale.set(6, alt, 9); temporario.updateMatrix();
+  predios.setMatrixAt(indicePredio, temporario.matrix); predios.setColorAt(indicePredio, corInstancia(coresPredio[(i + s + 4) % 4])); indicePredio++;
+  for (let y = 1.8; y < alt - 1; y += 2) for (const dz of [-2.5, 0, 2.5]) {
+    temporario.position.set(s*11.97, y, z + dz); temporario.scale.set(.1, 1, 1.4); temporario.updateMatrix();
+    janelas.setMatrixAt(indiceJanela, temporario.matrix);
+    janelas.setColorAt(indiceJanela, corInstancia((y + dz + i) % 3 ? '#35405c' : '#ffd98a'));
+    janelasDoPredio[indiceJanela] = predio; janelasOffsetZ[indiceJanela] = dz;
+    indiceJanela++;
   }
-  movel(q, 10 - i*14);
+  temporario.position.set(s*8, 2.5, z + 4); temporario.scale.set(1, 1, 1); temporario.updateMatrix();
+  troncosDoPredio[indiceArvore] = predio;
+  troncos.setMatrixAt(indiceArvore++, temporario.matrix);
+  for (const [x, y, dz] of [[-.25,5.25,0],[.2,5.9,.15],[0,6.55,-.15]]) {
+    temporario.position.set(s*8 + x, y, z + 4 + dz); temporario.scale.set(1.15, .85, .9); temporario.updateMatrix();
+    copasDoPredio[indiceCopa] = predio; copasOffsetZ[indiceCopa] = 4 + dz;
+    copas.setMatrixAt(indiceCopa++, temporario.matrix);
+  }
 }
+predios.count = indicePredio; janelas.count = indiceJanela; troncos.count = indiceArvore; copas.count = indiceCopa;
+for (const m of [predios, janelas, troncos, copas]) {
+  m.instanceMatrix.needsUpdate = true; m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, -75), 120); cena.add(m);
+}
+if (predios.instanceColor) predios.instanceColor.needsUpdate = true;
+if (janelas.instanceColor) janelas.instanceColor.needsUpdate = true;
 const heli = new THREE.Group(); heli.position.set(0, 16, -60); cena.add(heli);
 bloco(2.4, 1.1, 1.2, '#22202c', 0, 0, 0, heli); bloco(2.4, .2, .2, '#22202c', 2, .2, 0, heli);
 const helice = bloco(5.5, .06, .25, '#111111', 0, .75, 0, heli);
@@ -156,7 +214,9 @@ const ler = k => { try { return Number(localStorage.getItem(k)) || 0; } catch (e
 const salvar = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 
 // PINTURA DO SEU CARRO (garagem)
-const pintura = new THREE.MeshPhongMaterial({ color: '#f2f3f7', shininess: 90 });
+const pintura = new THREE.MeshPhysicalMaterial({
+  color: '#f2f3f7', metalness: .58, roughness: .24, clearcoat: 1, clearcoatRoughness: .16
+});
 jogador.traverse(m => { if (m.material === mats['#f2f3f790'] || m.material === mats['#e6e8ee90']) m.material = pintura; });
 
 // POLÍCIA
@@ -192,7 +252,7 @@ function clima() {                 // a cada 30 segundos alterna pôr do sol e t
   sol.intensity = .9 - .75*noite;
   cena.children.find(o => o.isHemisphereLight).intensity = .75 - .4*noite;
   farol.intensity = noite * 2.5;
-  mats['#34323b40'].shininess = 40 + noite*160;   // asfalto molhado
+  pista.material.shininess = 12 + noite*110;      // asfalto molhado
   chuva.material.opacity = noite * .7;
   chuva.position.y = -(quadros * .5 % 7);
 }
@@ -245,11 +305,21 @@ const reflexo = document.createElement('canvas'); reflexo.width = 512; reflexo.h
 const rx = reflexo.getContext('2d'), rg = rx.createLinearGradient(0, 0, 0, 256);
 [[0,'#3b3a7a'],[.4,'#ff9d7a'],[.5,'#fff0c8'],[.53,'#4a3a44'],[1,'#15131a']].forEach(p => rg.addColorStop(...p));
 rx.fillStyle = rg; rx.fillRect(0, 0, 512, 256);
-rx.fillStyle = '#ffffff';
-for (const x of [60, 200, 330, 450]) rx.fillRect(x, 60, 18, 55);   // luzes que aparecem na lataria
+for (const x of [45, 160, 300, 430]) {
+  const brilho = rx.createRadialGradient(x, 88, 4, x, 88, 58);
+  brilho.addColorStop(0, 'rgba(255,255,255,.95)'); brilho.addColorStop(.38, 'rgba(255,238,208,.72)');
+  brilho.addColorStop(1, 'rgba(255,255,255,0)');
+  rx.fillStyle = brilho; rx.fillRect(x - 58, 30, 116, 116);
+}
+rx.fillStyle = 'rgba(160,205,255,.6)';
+rx.fillRect(22, 152, 100, 4); rx.fillRect(382, 160, 90, 4);
 const mapa = new THREE.CanvasTexture(reflexo); mapa.mapping = THREE.EquirectangularReflectionMapping;
-Object.assign(pintura, { envMap: mapa, combine: THREE.MixOperation, reflectivity: .3, shininess: 140 });
-const vidro = new THREE.MeshPhongMaterial({ color: '#101c30', envMap: mapa, combine: THREE.MixOperation, reflectivity: .55, shininess: 200 });
+mapa.encoding = THREE.sRGBEncoding;
+Object.assign(pintura, { envMap: mapa, envMapIntensity: 1.35 });
+const vidro = new THREE.MeshPhysicalMaterial({
+  color: '#101c30', metalness: .16, roughness: .12, clearcoat: .8, clearcoatRoughness: .08,
+  envMap: mapa, envMapIntensity: 1.2
+});
 
 function montarCarro() {
   const { corpo, rodas } = jogador.userData;
@@ -281,32 +351,115 @@ function montarCarro() {
     f.moveTo(-.85, 1.52); f.quadraticCurveTo(-.2, 1.76, .4, 1.53); f.quadraticCurveTo(-.2, 1.66, -.85, 1.52);
   }, 1.6, pintura);
 
-  const luz = cor => new THREE.MeshBasicMaterial({ color: cor });
-  const barra = (l, a, x, y, z, material) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(l, a, .07), material); m.position.set(x, y, z); corpo.add(m);
+  const friso = new THREE.MeshStandardMaterial({ color: '#111820', metalness: .48, roughness: .32 });
+  const destaque = new THREE.MeshStandardMaterial({
+    color: '#ffb84d', metalness: .62, roughness: .22, emissive: '#5d2600', emissiveIntensity: .2
+  });
+  const materiaisLuz = {};
+  const luz = cor => materiaisLuz[cor] || (materiaisLuz[cor] = new THREE.MeshBasicMaterial({ color: cor }));
+  const detalhes = new Map(), caixaUnitária = new THREE.BoxGeometry(1, 1, 1);
+  const caixa = (material, tamanho, posicao, rotacaoX = 0) => {
+    if (!detalhes.has(material)) detalhes.set(material, []);
+    detalhes.get(material).push({ tamanho, posicao, rotacaoX });
   };
+  const barra = (l, a, x, y, z, material) => caixa(material, [l, a, .07], [x, y, z]);
+  for (const s of [-1, 1]) {
+    caixa(destaque, [.055, .025, 1.3], [s*.24, 1.11, -1.38], -.23);
+    caixa(destaque, [.055, .025, .78], [s*.24, 1.77, -.2]);
+    caixa(friso, [.12, .12, 2.65], [s*.98, .36, 0]);         // saias laterais
+    barra(.42, .12, s*.6, .82, -2.22, luz('#eaf7ff'));           // faróis de LED
+    barra(.32, .055, s*.62, .7, -2.23, luz('#ffb84d'));
+    caixa(mat('#d6dbe2', 70), [.12, .17, .08], [s*.92, .48, -1.95]);
+  }
+  barra(1.85, .075, 0, .34, -2.32, friso);                     // splitter frontal
+  barra(.78, .2, 0, .58, -2.28, friso);                        // grade frontal
+  for (let x = -.3; x <= .31; x += .12) barra(.025, .13, x, .58, -2.33, luz('#81909e'));
   barra(1.5, .07, 0, .9, 2.34, luz('#ff1f2d'));          // lanterna em faixa
   for (const s of [-1, 1]) {
     barra(.42, .18, s*.6, .88, 2.33, luz('#ff3b30'));
     barra(.36, .11, s*.58, .74, -2.31, luz('#eaf6ff'));
     const cano = cil(.11, .11, .2, '#d5d9e0', s*.55, .47, 2.27, corpo); cano.rotation.x = Math.PI / 2;
-    bloco(.26, .14, .2, '#15161c', s*1.04, 1.16, -.75, corpo);  // retrovisor
-    bloco(.1, .3, .16, '#15161c', s*.7, 1.25, 1.85, corpo);
+    cil(.075, .075, .205, '#111216', s*.55, .47, 2.29, corpo, 16).rotation.x = Math.PI / 2;
+    caixa(friso, [.26, .14, .2], [s*1.04, 1.16, -.75]);       // retrovisor
+    caixa(friso, [.1, .3, .16], [s*.7, 1.25, 1.85]);
   }
   barra(1.3, .24, 0, .52, 2.31, luz('#0b0c10'));         // difusor
   barra(.55, .17, 0, .68, 2.37, luz('#f4f4f4'));         // placa
-  bloco(2.1, .07, .42, '#15161c', 0, 1.43, 1.9, corpo, 120);   // aerofólio
+  const placaCanvas = document.createElement('canvas'); placaCanvas.width = 256; placaCanvas.height = 96;
+  const placaCtx = placaCanvas.getContext('2d');
+  placaCtx.fillStyle = '#0b111a'; placaCtx.fillRect(0, 0, 256, 96);
+  placaCtx.fillStyle = '#42e7ff'; placaCtx.font = '900 62px system-ui'; placaCtx.textAlign = 'center';
+  placaCtx.fillText('XVN', 128, 65);
+  const placaTextura = new THREE.CanvasTexture(placaCanvas); placaTextura.encoding = THREE.sRGBEncoding;
+  const placaMarca = new THREE.Mesh(new THREE.PlaneGeometry(.5, .16), new THREE.MeshBasicMaterial({ map: placaTextura }));
+  placaMarca.position.set(0, .68, 2.414); corpo.add(placaMarca);
+  caixa(friso, [1.82, .07, .24], [0, 1.43, 1.9]);              // aerofólio
+  for (const s of [-1, 1]) {
+    caixa(friso, [.08, .27, .1], [s*.65, 1.29, 1.88]);
+    caixa(destaque, [.045, .2, .23], [s*.88, 1.43, 1.9]);
+  }
+  for (const [material, caixas] of detalhes) {
+    const malha = new THREE.InstancedMesh(caixaUnitária, material, caixas.length);
+    const detalheDummy = new THREE.Object3D();
+    caixas.forEach(({ tamanho, posicao, rotacaoX }, i) => {
+      detalheDummy.position.set(...posicao); detalheDummy.scale.set(...tamanho);
+      detalheDummy.rotation.set(rotacaoX, 0, 0); detalheDummy.updateMatrix(); malha.setMatrixAt(i, detalheDummy.matrix);
+    });
+    malha.instanceMatrix.needsUpdate = true; corpo.add(malha);
+  }
 
-  [[-1,-1], [1,-1], [-1,1], [1,1]].forEach(([sx, sz], i) => {
-    const eixo = new THREE.Group(), giro = new THREE.Group();
-    eixo.position.set(sx*.96, .39, sz*1.35); eixo.add(giro); jogador.add(eixo);
-    const pneu = peca(new THREE.TorusGeometry(.28, .12, 14, 32), '#0d0d10', 0, 0, 0, giro, 10);
-    pneu.rotation.y = Math.PI / 2; pneu.scale.z = 1.35;
-    cil(.25, .25, .2, '#2a2d35', 0, 0, 0, giro, 32).rotation.z = Math.PI / 2;
-    for (let k = 0; k < 5; k++) bloco(.26, .055, .48, '#dfe3ea', 0, 0, 0, giro, 150).rotation.x = k * Math.PI / 5;
-    cil(.07, .07, .3, '#e5ad19', 0, 0, 0, giro).rotation.z = Math.PI / 2;
-    rodas[i] = { eixo, giro };
-  });
+  const posicoesRodas = [[-.96,-1.35], [.96,-1.35], [-.96,1.35], [.96,1.35]]
+    .map(([x, z]) => new THREE.Vector3(x, .39, z));
+  const pneus = new THREE.InstancedMesh(new THREE.TorusGeometry(.28, .12, 10, 24),
+    new THREE.MeshStandardMaterial({ color: '#101114', roughness: .88 }), 4);
+  const aros = new THREE.InstancedMesh(new THREE.CylinderGeometry(.25, .25, .18, 24),
+    new THREE.MeshStandardMaterial({ color: '#303843', metalness: .82, roughness: .22 }), 4);
+  const discos = new THREE.InstancedMesh(new THREE.CylinderGeometry(.19, .19, .035, 24),
+    new THREE.MeshStandardMaterial({ color: '#9299a2', metalness: .72, roughness: .34 }), 4);
+  const bordas = new THREE.InstancedMesh(new THREE.TorusGeometry(.23, .018, 8, 24),
+    new THREE.MeshStandardMaterial({ color: '#e1e6ed', metalness: .8, roughness: .2 }), 4);
+  const raios = new THREE.InstancedMesh(new THREE.BoxGeometry(.05, .05, .22),
+    new THREE.MeshStandardMaterial({ color: '#e1e6ed', metalness: .8, roughness: .2 }), 32);
+  const cubos = new THREE.InstancedMesh(new THREE.CylinderGeometry(.07, .07, .3, 16),
+    new THREE.MeshStandardMaterial({ color: '#e5ad19', metalness: .7, roughness: .24 }), 4);
+  const pinças = new THREE.InstancedMesh(new THREE.BoxGeometry(.08, .16, .08),
+    new THREE.MeshStandardMaterial({ color: '#d44a3e', metalness: .2, roughness: .38 }), 4);
+  const partesRoda = [pneus, aros, discos, bordas, raios, cubos, pinças];
+  partesRoda.forEach(parte => { parte.castShadow = false; jogador.add(parte); });
+  const auxiliar = new THREE.Object3D(), eixoX = new THREE.Vector3(1, 0, 0), eixoY = new THREE.Vector3(0, 1, 0);
+  const qSteer = new THREE.Quaternion(), qSpin = new THREE.Quaternion(), qRadial = new THREE.Quaternion();
+  const qCylinderSpin = new THREE.Quaternion(), qTorusSpin = new THREE.Quaternion(), qRayo = new THREE.Quaternion();
+  const qCylinder = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+  const qTorus = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+  const offsetRoda = new THREE.Vector3();
+  let rotacaoRodas = 0;
+  function atualizarRodas(v, esterco) {
+    rotacaoRodas -= v / .36;
+    for (let i = 0; i < posicoesRodas.length; i++) {
+      qSteer.setFromAxisAngle(eixoY, i < 2 ? -esterco : 0);
+      qSpin.setFromAxisAngle(eixoX, rotacaoRodas);
+      const cilindro = qCylinderSpin.copy(qSteer).multiply(qSpin).multiply(qCylinder);
+      const toro = qTorusSpin.copy(qSteer).multiply(qSpin).multiply(qTorus);
+      const centro = posicoesRodas[i];
+      auxiliar.position.copy(centro); auxiliar.quaternion.copy(toro); auxiliar.updateMatrix();
+      pneus.setMatrixAt(i, auxiliar.matrix); bordas.setMatrixAt(i, auxiliar.matrix);
+      auxiliar.quaternion.copy(cilindro); auxiliar.updateMatrix();
+      aros.setMatrixAt(i, auxiliar.matrix); discos.setMatrixAt(i, auxiliar.matrix); cubos.setMatrixAt(i, auxiliar.matrix);
+      for (let k = 0; k < 8; k++) {
+        qRadial.setFromAxisAngle(eixoX, rotacaoRodas + k * Math.PI / 4);
+        const raio = qRayo.copy(qSteer).multiply(qRadial);
+        offsetRoda.set(0, 0, .11).applyQuaternion(raio);
+        auxiliar.position.copy(centro).add(offsetRoda); auxiliar.quaternion.copy(raio); auxiliar.updateMatrix();
+        raios.setMatrixAt(i*8 + k, auxiliar.matrix);
+      }
+      offsetRoda.set(0, .09, .17).applyQuaternion(qSteer);
+      auxiliar.position.copy(centro).add(offsetRoda); auxiliar.quaternion.copy(qSteer); auxiliar.updateMatrix();
+      pinças.setMatrixAt(i, auxiliar.matrix);
+    }
+    partesRoda.forEach(parte => { parte.instanceMatrix.needsUpdate = true; });
+  }
+  atualizarRodas(0, 0);
+  jogador.userData.rodas = { atualizar: atualizarRodas };
   capo.geometry = new THREE.BoxGeometry(1.45, .05, .95, 10, 1, 8);
   capo.position.set(0, 1.08, -1.4); capo.rotation.x = -.13;
 
@@ -422,7 +575,13 @@ function vestir(v, tipo, cor, manter = []) {
   const { corpo, rodas, l, c } = v.userData;
   [...corpo.children].forEach(m => { if (!manter.includes(m)) corpo.remove(m); });
   rodas.forEach(r => v.remove(r.eixo));
-  const tinta = new THREE.MeshPhongMaterial({ color: cor, shininess: 70, envMap: mapa, combine: THREE.MixOperation, reflectivity: .18 });
+  const tinta = new THREE.MeshPhysicalMaterial({
+    color: cor, metalness: .28, roughness: .34, clearcoat: .7, clearcoatRoughness: .24,
+    envMap: mapa, envMapIntensity: .8
+  });
+  const pneuMat = new THREE.MeshStandardMaterial({ color: '#111216', roughness: .86 });
+  const aroMat = new THREE.MeshStandardMaterial({ color: '#cbd2dc', metalness: .78, roughness: .24 });
+  const pinçaMat = new THREE.MeshStandardMaterial({ color: '#b63d36', metalness: .22, roughness: .4 });
   const moldar = (desenho, largura, material) => {
     const forma = new THREE.Shape(); desenho(forma);
     const g = new THREE.ExtrudeGeometry(forma, { depth: largura - .24, bevelSize: .12, bevelThickness: .12, bevelSegments: 3, curveSegments: 10 });
@@ -451,18 +610,50 @@ function vestir(v, tipo, cor, manter = []) {
       suv: [-1.95,-1.8,.3,1, 1.9], picape: [-.35,-.25,.6,1.15, 1.8] }[tipo];
     moldar(f => { f.moveTo(a, 1.08); f.quadraticCurveTo(a, h, b, h); f.lineTo(d, h); f.quadraticCurveTo(d + .4, h, e, 1.05); }, l - .3, vidro);
     bloco(l - .45, .09, d - b + .3, cor, 0, h + .1, -(b + d)/2, corpo, 70);
+    for (const s of [-1, 1]) {
+      bloco(.28, .12, .18, '#15191f', s*(l/2 + .08), 1.05, -.95, corpo, 40);
+      bloco(.1, .07, .16, cor, s*(l/2 + .1), 1.12, -.95, corpo, 50);
+    }
+  }
+  if (!grande) {
+    bloco(l - .2, .18, .16, '#171a20', 0, .48, -c/2 - .12, corpo, 30);
+    bloco(l - .2, .18, .16, '#171a20', 0, .5, c/2 + .12, corpo, 30);
+    bloco(.48, .2, .07, '#101318', 0, .61, -c/2 - .22, corpo, 25);
   }
   for (const s of [-1, 1]) {
     const farol = bloco(.4, .14, .07, '#eeeeee', s*(l/2 - .42), .82, -c/2 - .1, corpo);
+    farol.material = new THREE.MeshBasicMaterial({ color: '#fff1cb' });
     const lanterna = bloco(.4, .16, .07, '#d8261e', s*(l/2 - .42), .88, c/2 + .12, corpo);
     lanterna.material = new THREE.MeshBasicMaterial({ color: '#d8261e' });
-    for (const z of [-1, 1]) {     // rodas com calota
-      const x = s*(l/2 - .05), pz = z*(c/2 - .8);
-      cil(.37, .37, .26, '#101013', x, .37, pz, v, 24).rotation.z = Math.PI / 2;
-      cil(.23, .23, .28, '#aeb3bc', x, .37, pz, v, 24).rotation.z = Math.PI / 2;
-    }
   }
   bloco(.55, .18, .06, '#f4f4f4', 0, .65, c/2 + .12, corpo);
+  const centrosRoda = [[-1,-1], [1,-1], [-1,1], [1,1]]
+    .map(([sx, sz]) => new THREE.Vector3(sx*(l/2 - .05), .37, sz*(c/2 - .8)));
+  const rodasMalha = [
+    new THREE.InstancedMesh(new THREE.CylinderGeometry(.37, .37, .26, 20), pneuMat, 4),
+    new THREE.InstancedMesh(new THREE.CylinderGeometry(.23, .23, .28, 20), aroMat, 4),
+    new THREE.InstancedMesh(new THREE.TorusGeometry(.22, .016, 6, 20), aroMat, 4),
+    new THREE.InstancedMesh(new THREE.CylinderGeometry(.16, .16, .035, 16), pinçaMat, 4),
+    new THREE.InstancedMesh(new THREE.BoxGeometry(.045, .045, .2), aroMat, 24)
+  ];
+  const dummyRoda = new THREE.Object3D(), eixoAro = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI/2);
+  const eixoBorda = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI/2);
+  const qRoda = new THREE.Quaternion(), qRaio = new THREE.Quaternion();
+  const eixoRaio = new THREE.Vector3(1, 0, 0), deslocamentoRaio = new THREE.Vector3();
+  for (let i = 0; i < centrosRoda.length; i++) {
+    dummyRoda.position.copy(centrosRoda[i]); dummyRoda.quaternion.copy(eixoAro); dummyRoda.updateMatrix();
+    rodasMalha[0].setMatrixAt(i, dummyRoda.matrix); rodasMalha[1].setMatrixAt(i, dummyRoda.matrix);
+    rodasMalha[3].setMatrixAt(i, dummyRoda.matrix);
+    dummyRoda.quaternion.copy(eixoBorda); dummyRoda.updateMatrix(); rodasMalha[2].setMatrixAt(i, dummyRoda.matrix);
+    for (let k = 0; k < 6; k++) {
+      qRaio.setFromAxisAngle(eixoRaio, k * Math.PI / 3);
+      deslocamentoRaio.set(0, 0, .1).applyQuaternion(qRaio);
+      dummyRoda.position.copy(centrosRoda[i]).add(deslocamentoRaio);
+      dummyRoda.quaternion.copy(qRaio); dummyRoda.updateMatrix();
+      rodasMalha[4].setMatrixAt(i*6 + k, dummyRoda.matrix);
+    }
+  }
+  rodasMalha.forEach(rodas => { rodas.instanceMatrix.needsUpdate = true; v.add(rodas); });
 }
 
 // DADOS DO JOGO
@@ -567,6 +758,7 @@ function atualizar() {
     if (caca === 0) { policia.visible = false; pontos += 1000; }
   }
   dist += v;
+  asfaltoTextura.offset.y = (asfaltoTextura.offset.y + v*.003) % 1;
 
   let desejada = 0;
   if (teclas.ArrowLeft || teclas.ArrowRight) alvo = null;
@@ -582,7 +774,7 @@ function atualizar() {
   corpo.rotation.z = giro;
   corpo.position.y = Math.sin(quadros * .4) * .012;
   jogador.rotation.y = -velX * .5;
-  rodas.forEach((r, i) => { r.giro.rotation.x -= v / .36; if (i < 2) r.eixo.rotation.y = -esterco; });
+  rodas.atualizar(v, esterco);
 
   if (dist >= proximo) {
     proximo = dist + 24;
@@ -595,7 +787,26 @@ function atualizar() {
       moedas.push(moeda);
     }
   }
-  for (const o of moveis) { o.position.z += v; if (o.position.z > 20) o.position.z -= o.children.length > 2 ? 168 : 180; }
+  const matrizesPredios = predios.instanceMatrix.array, matrizesJanelas = janelas.instanceMatrix.array;
+  const matrizesTroncos = troncos.instanceMatrix.array, matrizesCopas = copas.instanceMatrix.array;
+  for (let i = 0; i < prediosZ.length; i++) {
+    prediosZ[i] += v; if (prediosZ[i] > 20) prediosZ[i] -= 168;
+    matrizesPredios[i*16 + 14] = prediosZ[i];
+  }
+  for (let i = 0; i < janelasDoPredio.length; i++)
+    matrizesJanelas[i*16 + 14] = prediosZ[janelasDoPredio[i]] + janelasOffsetZ[i];
+  for (let i = 0; i < troncosDoPredio.length; i++)
+    matrizesTroncos[i*16 + 14] = prediosZ[troncosDoPredio[i]] + 4;
+  for (let i = 0; i < copasDoPredio.length; i++)
+    matrizesCopas[i*16 + 14] = prediosZ[copasDoPredio[i]] + copasOffsetZ[i];
+  predios.instanceMatrix.needsUpdate = janelas.instanceMatrix.needsUpdate = true;
+  troncos.instanceMatrix.needsUpdate = copas.instanceMatrix.needsUpdate = true;
+  for (let i = 0; i < marcaçõesZ.length; i++) {
+    marcaçõesZ[i] += v; if (marcaçõesZ[i] > 20) marcaçõesZ[i] -= 180;
+    temporario.position.set(2, .01, marcaçõesZ[i]); temporario.scale.set(.14, .02, 3); temporario.updateMatrix();
+    marcações.setMatrixAt(i, temporario.matrix);
+  }
+  marcações.instanceMatrix.needsUpdate = true;
   for (const o of carros) {
     o.position.z += v;
     if (!bateu && encostou(o, o.userData.l, o.userData.c)) {
