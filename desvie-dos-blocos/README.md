@@ -34,7 +34,7 @@ Abra `index.html` em um navegador moderno com WebGL habilitado. O Three.js r128 
 
 ## Visual
 
-A lataria metálica, as rodas detalhadas, os faróis e o emblema XVN dão identidade ao carro do jogador. A cidade, a vegetação e as marcações da pista usam instâncias para reduzir chamadas de desenho e manter a corrida mais fluida.
+A lataria metálica, as rodas detalhadas, os faróis e o emblema XVN dão identidade ao carro do jogador. As colisões consideram o ângulo do contato, variam o impulso, a rotação e os danos, e levantam partículas de intensidade proporcional à batida. A cidade, a vegetação e as marcações da pista usam instâncias para reduzir chamadas de desenho e manter a corrida mais fluida.
 
 ## Observações
 
